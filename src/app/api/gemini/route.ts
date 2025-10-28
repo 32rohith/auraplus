@@ -42,10 +42,9 @@ export async function POST(request: NextRequest) {
 
     // Clean the API key
     const cleanApiKey = apiKey.trim();
-    console.log('Server: Making request to Gemini API');
     
-    // Format the conversation history for Gemini API
-    const formattedHistory = history.slice(-6).map((msg: ConversationMessage) => ({
+    // Format the conversation history for Gemini API - reduce to last 4 messages for minimal context
+    const formattedHistory = history.slice(-4).map((msg: ConversationMessage) => ({
       role: msg.role === 'user' ? 'user' : 'model',
       parts: [{ text: msg.content }]
     }));
@@ -56,14 +55,13 @@ export async function POST(request: NextRequest) {
     // If a middle prompt is provided, incorporate it into the prompt
     if (middlePrompt) {
       // Insert the middle prompt as instructions before the user's message
-      finalPrompt = `[THERAPIST INSTRUCTIONS - NOT VISIBLE TO USER: ${middlePrompt}]\n\nUSER MESSAGE: ${prompt}`;
-      console.log('Using middle prompt:', middlePrompt);
+      finalPrompt = `[INSTRUCTIONS: ${middlePrompt}]\n\n${prompt}`;
     }
     
     // Add JSON format instruction if needed
     if (format === 'json') {
       // Add clear instructions to respond in JSON format
-      finalPrompt = `${finalPrompt}\n\nIMPORTANT: Respond ONLY with valid JSON. Do not include any explanatory text before or after the JSON.`;
+      finalPrompt = `${finalPrompt}\n\nIMPORTANT: Respond ONLY with valid JSON.`;
     }
     
     // Prepare the request body for Gemini
@@ -81,9 +79,9 @@ export async function POST(request: NextRequest) {
       ],
       generationConfig: {
         temperature: 0.7,
-        // Increase token limit for analysis responses
-        maxOutputTokens: format === 'json' ? 800 : 150,
-        topP: 0.8,
+        // Reduce token limit for faster responses
+        maxOutputTokens: format === 'json' ? 800 : 100,
+        topP: 0.9,
         topK: 40
       },
       safetySettings: [
@@ -112,7 +110,8 @@ export async function POST(request: NextRequest) {
     const response = await fetch(geminiUrl, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'Priority': 'high'
       },
       body: JSON.stringify(geminiRequestBody)
     });
@@ -140,7 +139,6 @@ export async function POST(request: NextRequest) {
     
     // Get the response data
     const data = await response.json();
-    console.log('Server: Successfully received response from Gemini API');
     
     // Extract the response text
     const responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || 
@@ -167,9 +165,12 @@ export async function POST(request: NextRequest) {
     // Return the text response in a simplified format
     return NextResponse.json({ text: responseText });
   } catch (error) {
-    console.error('Server: Error in Gemini proxy route:', error);
+    console.error('Server: Unexpected error in Gemini API route:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error instanceof Error ? error.message : String(error) },
+      { 
+        error: 'Unexpected error processing request',
+        details: error instanceof Error ? error.message : 'Unknown error'
+      },
       { status: 500 }
     );
   }

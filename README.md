@@ -15,8 +15,8 @@ Aura Plus is an AI-powered therapist platform that provides secure, interactive 
 - **Backend**: Firebase (Authentication & Data Storage)
 - **Real-time**: Socket.IO
 - **AI/ML**: 
-  - Google Generative AI Studio (STT, LLM)
-  - Google Cloud Text-to-Speech (TTS)
+  - Deepgram (Speech-to-Text & Text-to-Speech)
+  - Google Generative AI Studio (LLM)
 
 ## Getting Started
 
@@ -24,7 +24,7 @@ Aura Plus is an AI-powered therapist platform that provides secure, interactive 
 - Node.js (v18 or newer)
 - npm or yarn
 - Firebase account
-- Google Cloud TTS API key
+- Deepgram API key
 
 ### Installation
 
@@ -53,6 +53,9 @@ NEXT_PUBLIC_FIREBASE_APP_ID=your_firebase_app_id
 
 # Google AI Studio API Key
 NEXT_PUBLIC_GOOGLE_AI_STUDIO_API_KEY=your_google_api_key
+
+# Deepgram API Key for Speech-to-Text and Text-to-Speech
+DEEPGRAM_API_KEY=your_deepgram_api_key
 ```
 
 4. Start the development server:
@@ -71,7 +74,8 @@ aura-plus/
 │   │   ├── layout.tsx      # Root layout
 │   │   └── api/            # API routes
 │   │       ├── gemini/     # Gemini proxy
-│   │       └── tts/        # Text-to-Speech proxy
+│   │       ├── tts/        # Text-to-Speech proxy
+│   │       └── stt/        # Speech-to-Text proxy
 │   ├── components/         # Reusable components
 │   │   ├── AuthForm.tsx    # Authentication form
 │   │   ├── TherapistCircle.tsx # AI circle interface
@@ -89,4 +93,4 @@ This project is licensed under the MIT License.
 ## Acknowledgments
 - Inspired by calmi.so and gallereee.framer.website
 - Built with Next.js, Firebase, and Supabase
-- Powered by Google Generative AI Studio and Google Cloud Text-to-Speech
+- Powered by Deepgram and Google Generative AI Studio

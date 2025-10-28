@@ -9,7 +9,12 @@ import SessionAnalysis from '@/components/SessionAnalysis';
 import Profile from '@/components/Profile';
 import Settings from '@/components/Settings';
 import Sidebar from '@/components/Sidebar';
+import TherapistSelection from '@/components/TherapistSelection';
+import ResourcesLibrary from '@/components/ResourcesLibrary';
+import EnhancedSubscriptionPlans from '@/components/EnhancedSubscriptionPlans';
+import ProgressDashboard from '@/components/ProgressDashboard';
 import { auth, db } from '@/lib/firebase/config';
+import { initializeExtendedDatabase } from '@/lib/firebase/init-extended-db';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { 
   collection, 
@@ -257,8 +262,66 @@ export default function Home() {
   const [showAiResponse, setShowAiResponse] = useState(false);
   const [showAuthForm, setShowAuthForm] = useState(false);
   
-  // Developer configurable middle prompt - edit this value to change the instructions sent to Gemini
-  const DEVELOPER_MIDDLE_PROMPT = "Embody a deeply compassionate, empathetic therapist with a warm, human-like tone. In a concise yet powerful exchange, validate the user's emotions, offer uplifting encouragement, and ensure they feel profoundly heard and hopeful, no matter the challenge. Keep it brief within 2-3 lines, avoid clinical terms, and prioritize making the user feel embraced and uplifted.";
+  // Selected AI Therapist
+  const [selectedTherapist, setSelectedTherapist] = useState<any>(null);
+
+  // Normalize therapist object to ensure required fields are always present
+  const normalizeTherapist = (t: any) => {
+    if (!t) return null;
+    const DEFAULTS: Record<string, any> = {
+      'general-therapist': {
+        ai_name: 'Dr. Aura',
+        specialty: 'General Mental Health',
+        default_communication_style: 'warm and conversational',
+        personality_traits: ['empathetic', 'patient', 'supportive', 'insightful'],
+      },
+      'cbt-specialist': {
+        ai_name: 'Dr. Cognitive',
+        specialty: 'Cognitive Behavioral Therapy',
+        default_communication_style: 'solution-focused',
+        personality_traits: ['structured', 'analytical', 'encouraging', 'practical'],
+      },
+      'mindfulness-coach': {
+        ai_name: 'Serenity',
+        specialty: 'Mindfulness & Meditation',
+        default_communication_style: 'slow and soothing',
+        personality_traits: ['calm', 'peaceful', 'gentle', 'present'],
+      },
+      'relationship-counselor': {
+        ai_name: 'Dr. Connect',
+        specialty: 'Relationships & Communication',
+        default_communication_style: 'balanced and thoughtful',
+        personality_traits: ['understanding', 'balanced', 'diplomatic', 'wise'],
+      },
+    };
+
+    const id = t.ai_id || t.id || 'general-therapist';
+    const d = DEFAULTS[id] || {};
+    return {
+      ai_id: id,
+      ai_name: t.ai_name || t.name || d.ai_name || 'AI Therapist',
+      specialty: t.specialty || t.category || d.specialty || 'General Mental Health',
+      description: t.description || d.description || '',
+      personality_traits: t.personality_traits || d.personality_traits || [],
+      default_communication_style:
+        t.default_communication_style || d.default_communication_style || 'warm and conversational',
+      avatar_url: t.avatar_url || d.avatar_url || '',
+      is_active: t.is_active !== false,
+    };
+  };
+  
+  // Generate dynamic prompt based on selected therapist
+  const getDeveloperPrompt = () => {
+    if (!selectedTherapist) {
+      return "Embody a deeply compassionate, empathetic therapist with a warm, human-like tone. In a concise yet powerful exchange, validate the user's emotions, offer uplifting encouragement, and ensure they feel profoundly heard and hopeful, no matter the challenge. Keep it brief within 2-3 lines, avoid clinical terms, and prioritize making the user feel embraced and uplifted.";
+    }
+    
+    const personalityTraits = selectedTherapist.personality_traits?.join(', ') || 'compassionate';
+    const communicationStyle = selectedTherapist.default_communication_style || 'warm and conversational';
+    const specialty = selectedTherapist.specialty || 'General Mental Health';
+    
+    return `You are ${selectedTherapist.ai_name || 'an AI therapist'}, an AI therapist specializing in ${specialty}. Your personality is ${personalityTraits}, and your communication style is ${communicationStyle}. ${selectedTherapist.description || ''} Provide brief, empathetic responses (2-3 lines) that reflect your unique therapeutic approach. Make users feel heard and supported while staying true to your specialty and personality.`;
+  };
   
   const [sessionHistory, setSessionHistory] = useState<{role: string, content: string}[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -295,6 +358,41 @@ export default function Home() {
     });
     
     return () => unsubscribe();
+  }, []);
+
+  // Auto-initialize database on first load
+  useEffect(() => {
+    const initializeDatabase = async () => {
+      // Check if already initialized (stored in localStorage)
+      const isInitialized = localStorage.getItem('db_initialized');
+      
+      if (!isInitialized) {
+        try {
+          console.log('🚀 Auto-initializing database...');
+          await initializeExtendedDatabase();
+          localStorage.setItem('db_initialized', 'true');
+          console.log('✅ Database initialized successfully!');
+        } catch (error) {
+          console.error('Failed to initialize database:', error);
+          // Don't set the flag if initialization failed
+        }
+      } else {
+        console.log('✅ Database already initialized');
+      }
+    };
+
+    // Load selected therapist from localStorage and normalize
+    const savedTherapist = localStorage.getItem('selected_therapist');
+    if (savedTherapist) {
+      try {
+        const parsed = JSON.parse(savedTherapist);
+        setSelectedTherapist(normalizeTherapist(parsed));
+      } catch (error) {
+        console.error('Error loading saved therapist:', error);
+      }
+    }
+
+    initializeDatabase();
   }, []);
 
   // Add useEffect to fetch session history from Firebase when user is authenticated
@@ -492,7 +590,7 @@ export default function Home() {
     }
 
     try {
-      console.log('Starting audio recording for Google Cloud STT...');
+      console.log('Starting audio recording for Deepgram STT...');
       
       // Clear existing transcripts
       setInterimTranscript('');
@@ -606,7 +704,7 @@ export default function Home() {
             
             // Check if there's enough audio data (minimum 500ms)
             if (audioBlob.size > 5000) {
-              await processAudioWithGoogleSTT(audioBlob);
+              await processAudioWithDeepgram(audioBlob);
             } else {
               console.log('Audio too short, not processing');
               setIsListening(false);
@@ -668,8 +766,8 @@ export default function Home() {
     }
   };
   
-  // Process audio with Google Cloud STT
-  const processAudioWithGoogleSTT = async (audioBlob: Blob) => {
+  // Process audio with Deepgram STT
+  const processAudioWithDeepgram = async (audioBlob: Blob) => {
     try {
       setIsProcessing(true);
       
@@ -729,7 +827,7 @@ export default function Home() {
       processTranscript(data.transcript);
       
     } catch (error) {
-      console.error('Error processing audio with Google Cloud STT:', error);
+      console.error('Error processing audio with Deepgram STT:', error);
       
       // Show error to the user
       setIsProcessing(false);
@@ -950,10 +1048,10 @@ export default function Home() {
     }
   };
 
-  // Primary speech function using Google Cloud TTS with browser fallback
+  // Primary speech function using Deepgram TTS with browser fallback
   const generateSpeech = async (text: string) => {
     try {
-      console.log('=== PRIMARY TTS: GOOGLE CLOUD TTS REQUEST ===');
+      console.log('=== PRIMARY TTS: DEEPGRAM TTS REQUEST ===');
       console.log('Text to convert:', text);
       
       // Set both processing and not listening to show correct indicators
@@ -985,26 +1083,20 @@ export default function Home() {
         body: JSON.stringify({
           text,
           voice: {
-            name: "en-US-Chirp3-HD-Achernar",
+            name: "aura-asteria-en", // Deepgram Aura voice
             languageCode: "en-US",
             ssmlGender: "FEMALE"
-          },
-          audioConfig: {
-            audioEncoding: "MP3",
-            effectsProfileId: ["small-bluetooth-speaker-class-device"],
-            pitch: 0.0,
-            speakingRate: 0.95 // Slightly slower for better comprehension
           }
         })
       });
       
       if (!response.ok) {
         const errorData = await response.json();
-        console.error('Google TTS API error:', errorData);
+        console.error('Deepgram TTS API error:', errorData);
         throw new Error(`API error (${response.status}): ${errorData.error || 'Unknown error'}`);
       }
       
-      // Get audio data and play it
+      // Get audio data and play it (WAV format from Deepgram)
       const audioBlob = await response.blob();
       const audioUrl = URL.createObjectURL(audioBlob);
       
@@ -1021,7 +1113,7 @@ export default function Home() {
           setIsSpeaking(true);
           setIsProcessing(false);
           
-          console.log('Playing Google Cloud TTS audio response...');
+          console.log('Playing Deepgram TTS audio response...');
           audioRef.current?.play().catch(error => {
             console.error('Error playing audio:', error);
             // Clean up states on error
@@ -1038,8 +1130,8 @@ export default function Home() {
         }, 200); // Reduced slightly for more responsive experience
       }
     } catch (ttsError) {
-      console.error('Google Cloud TTS error, falling back to browser TTS:', ttsError);
-      // Fall back to browser TTS when Google Cloud TTS fails
+      console.error('Deepgram TTS error, falling back to browser TTS:', ttsError);
+      // Fall back to browser TTS when Deepgram TTS fails
       generateBrowserTTS(text);
     }
   };
@@ -1066,7 +1158,7 @@ export default function Home() {
           },
           body: JSON.stringify({
             prompt: userMessage,
-            middlePrompt: DEVELOPER_MIDDLE_PROMPT,
+            middlePrompt: getDeveloperPrompt(),
             history: conversationHistory // Pass only recent history for context
           }),
         });
@@ -1104,12 +1196,12 @@ export default function Home() {
       setAiResponse(aiMessage);
       setShowAiResponse(false);
       
-      // First try Google Cloud TTS for the AI response
-      console.log('Using Google Cloud TTS for AI response...');
+      // Use Deepgram TTS for the AI response
+      console.log('Using Deepgram TTS for AI response...');
       try {
         await generateSpeech(aiMessage);
       } catch (speechError) {
-        console.error('Failed to generate Google Cloud TTS:', speechError);
+        console.error('Failed to generate Deepgram TTS:', speechError);
         // Fallback is already handled in generateSpeech
       }
       
@@ -1163,33 +1255,14 @@ export default function Home() {
       }, durationLimit);
     }
     
-    // Debug API key and verify format
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_AI_STUDIO_API_KEY;
-    
-    console.log('===== API KEY DEBUG & VERIFICATION =====');
-    
-    // First try Google Cloud TTS
-    console.log('Starting with Google Cloud TTS for greeting');
+    // Use Deepgram TTS for greeting
+    console.log('Starting with Deepgram TTS for greeting');
     generateSpeech(greeting).catch(error => {
-      console.error('Failed to generate Google Cloud TTS for greeting:', error);
-      // Fall back to browser TTS if Google Cloud TTS fails
+      console.error('Failed to generate Deepgram TTS for greeting:', error);
+      // Fall back to browser TTS if Deepgram TTS fails
       console.log('Falling back to browser TTS');
       generateBrowserTTS(greeting);
     });
-    
-    // Check Google API key format
-    if (!apiKey || apiKey.trim().length < 5) {
-      console.error('⚠️ No valid Google API key found in environment variables');
-    } else {
-      const cleanedGoogleKey = apiKey.trim();
-      console.log('Google API Key:', cleanedGoogleKey ? `${cleanedGoogleKey.substring(0, 5)}...${cleanedGoogleKey.substring(cleanedGoogleKey.length - 5)}` : 'missing');
-      
-      if (!cleanedGoogleKey.startsWith('AI')) {
-        console.warn('⚠️ Google API key format warning: Key should typically start with "AI"');
-      }
-    }
-    
-    console.log('=========================');
     
     // Don't start listening yet - audio onended handler will trigger listening
   };
@@ -1404,6 +1477,32 @@ export default function Home() {
         return <Profile user={user} sessions={sessions} />;
       case 'settings':
         return <Settings user={user} />;
+      case 'therapists':
+        return (
+          <TherapistSelection 
+            user={user} 
+            onSelectTherapist={(therapist) => {
+              setSelectedTherapist(therapist);
+              console.log('Selected therapist:', therapist);
+            }}
+            currentTherapistId={selectedTherapist?.ai_id}
+          />
+        );
+      case 'resources':
+        return <ResourcesLibrary />;
+      case 'progress':
+        return <ProgressDashboard sessions={sessions} user={user} />;
+      case 'subscription':
+        return (
+          <EnhancedSubscriptionPlans
+            userId={user?.uid || ''}
+            currentTier={userSubscription?.tier || 'free'}
+            onSubscriptionUpdate={() => {
+              fetchUserSubscription();
+              fetchUserSessions();
+            }}
+          />
+        );
       default:
         return (
           <div className="content-center animate-in">
@@ -1414,15 +1513,29 @@ export default function Home() {
             
             <div className="welcome-section">
               <div className="therapist-status bg-card/70 border-primary/20">
-                {sessionActive 
-                  ? isListening 
-                    ? "Listening to you..." 
-                    : isSpeaking 
-                      ? "AI is speaking..." 
-                      : isProcessing 
-                        ? "Processing your response..." 
-                        : "Ready for conversation"
-                  : "Your AI therapist is ready"}
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex-1">
+                    {sessionActive 
+                      ? isListening 
+                        ? "Listening to you..." 
+                        : isSpeaking 
+                          ? "AI is speaking..." 
+                          : isProcessing 
+                            ? "Processing your response..." 
+                            : "Ready for conversation"
+                      : selectedTherapist 
+                        ? `${selectedTherapist.ai_name} is ready`
+                        : "Your AI therapist is ready"}
+                  </div>
+                  {selectedTherapist && selectedTherapist.ai_name && !sessionActive && (
+                    <button
+                      onClick={() => setActiveSection('therapists')}
+                      className="text-xs px-3 py-1 rounded-full bg-primary/10 text-primary hover:bg-primary/20 transition-colors"
+                    >
+                      {selectedTherapist.specialty}
+                    </button>
+                  )}
+                </div>
                 
                 {/* Display remaining session time if active */}
                 {sessionActive && remainingSessionTime !== null && (

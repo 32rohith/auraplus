@@ -1,115 +1,89 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@deepgram/sdk';
 
-export async function POST(request: NextRequest) {
+// Configure CORS headers
+const corsHeaders = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS() {
+  return NextResponse.json({}, { headers: corsHeaders });
+}
+
+export async function POST(req: NextRequest) {
   try {
-    // Get the request body from the client
-    const body = await request.json();
-    const { text, voice, audioConfig } = body;
-    
+    // Parse request body
+    const body = await req.json();
+    const { text, voice } = body;
+
     if (!text) {
       return NextResponse.json(
         { error: 'Text is required' },
-        { status: 400 }
-      );
-    }
-    
-    // Get API key from environment variables
-    const apiKey = process.env.NEXT_PUBLIC_GOOGLE_AI_STUDIO_API_KEY;
-    
-    if (!apiKey) {
-      console.error('Server: Google API key not found in environment variables');
-      return NextResponse.json(
-        { error: 'Google API key not configured' },
-        { status: 500 }
+        { status: 400, headers: corsHeaders }
       );
     }
 
-    // Clean the API key
-    const cleanApiKey = apiKey.trim();
-    console.log('Server: Making request to Google Cloud TTS API');
-    
-    // Use the Google Cloud Text-to-Speech API
-    const ttsUrl = `https://texttospeech.googleapis.com/v1/text:synthesize?key=${cleanApiKey}`;
-    
-    // Default voice and audio config
-    const defaultVoice = {
-      languageCode: 'en-US',
-      name: 'en-US-Neural2-F', // Female neural voice
-      ssmlGender: 'FEMALE'
-    };
-    
-    const defaultAudioConfig = {
-      audioEncoding: 'MP3',
-      speakingRate: 1.0,
-      pitch: 0.0
-    };
-    
-    // Use custom voice and audio config if provided, otherwise use defaults
-    const ttsRequestBody = {
-      input: { text: text },
-      voice: voice || defaultVoice,
-      audioConfig: audioConfig || defaultAudioConfig
-    };
-    
-    console.log('Using voice:', ttsRequestBody.voice.name);
-    
-    const response = await fetch(ttsUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(ttsRequestBody)
-    });
-    
-    if (!response.ok) {
-      // Pass through the error from Google
-      const errorText = await response.text();
-      let errorData;
-      try {
-        errorData = JSON.parse(errorText);
-      } catch {
-        errorData = { raw: errorText };
+    // Get API key from environment variables
+    const apiKey = process.env.DEEPGRAM_API_KEY;
+    if (!apiKey) {
+      throw new Error('DEEPGRAM_API_KEY is not defined in environment variables');
+    }
+
+    // Initialize Deepgram client
+    const deepgram = createClient(apiKey);
+
+    // Get the audio response from Deepgram
+    const response = await deepgram.speak.request(
+      { text },
+      {
+        model: voice?.name || 'aura-asteria-en',
+        encoding: 'linear16',
+        sample_rate: 24000,
+        container: 'wav',
       }
-      
-      console.error('Server: Google TTS API error:', response.status, errorData);
-      
-      return NextResponse.json(
-        { 
-          error: `Google TTS API error: ${response.status}`, 
-          details: errorData 
-        },
-        { status: response.status }
-      );
+    );
+
+    // Get the audio stream
+    const stream = await response.getStream();
+    
+    if (!stream) {
+      throw new Error('Failed to get audio stream from Deepgram');
     }
+
+    // Convert the stream to a buffer
+    const chunks: Uint8Array[] = [];
+    const reader = stream.getReader();
     
-    // Get the audio data
-    const data = await response.json();
-    console.log('Server: Successfully received response from Google TTS API');
-    
-    // The API returns base64 encoded audio
-    if (!data.audioContent) {
-      return NextResponse.json(
-        { error: 'No audio content returned from Google TTS API' },
-        { status: 500 }
-      );
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
     }
-    
-    // Convert base64 to audio buffer
-    const audioBuffer = Buffer.from(data.audioContent, 'base64');
-    
-    // Return the audio file
+
+    // Combine all chunks into a single buffer
+    const totalLength = chunks.reduce((acc, chunk) => acc + chunk.length, 0);
+    const audioBuffer = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+      audioBuffer.set(chunk, offset);
+      offset += chunk.length;
+    }
+
+    // Return the audio as a response
     return new NextResponse(audioBuffer, {
-      status: 200,
       headers: {
-        'Content-Type': 'audio/mpeg',
-        'Cache-Control': 'no-cache, no-store, must-revalidate'
-      }
+        'Content-Type': 'audio/wav',
+        'Content-Length': audioBuffer.length.toString(),
+        ...corsHeaders,
+      },
     });
   } catch (error) {
-    console.error('Server: Error in Google TTS proxy route:', error);
+    console.error('TTS error:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error instanceof Error ? error.message : String(error) },
-      { status: 500 }
+      { error: error instanceof Error ? error.message : 'Unknown error' },
+      { status: 500, headers: corsHeaders }
     );
   }
 } 
